@@ -39,4 +39,8 @@ using KOrderPerturbations.FaaDiBruno
         # independent script that depends on ForwardDiff
         include("FaaDiBruno-ForwardDiff.jl")
     end
+
+    @testset "k_order_solution! at orders 2 and 3" begin
+        include("test_order3.jl")
+    end
 end
