@@ -47,6 +47,7 @@ mutable struct KOrderWs
     faa_di_bruno_ws_2::FaaDiBrunoWs
     luws::LUWs
     gs_ws::GeneralizedSylvesterWs
+    ws3::KOrder3Ws
     function KOrderWs(nvar,nfwrd,nstate,ncur,nshock,fwrd_index,state_index,
                       cur_index,state_range,order)
         ngcol = nstate + 2*nshock + 1
@@ -78,11 +79,12 @@ mutable struct KOrderWs
         work1 = zeros(nvar*ngcol^order)
         work2 = similar(work1)
         gs_ws = GeneralizedSylvesterWs(nvar,nvar,nstate,order)
+        ws3 = KOrder3Ws(nvar, nfwrd, nstate, ncur, nshock, order)
         new(nvar, nfwrd, nstate, ncur, nshock, ngcol, nhcol, nhrow,
             nng, nnh, gci, hci, fwrd_index, state_index, cur_index,f_index,
             state_range, gfwrd, compact_f, gg, hh, rhs, rhs1, my, zy, dy, gykf,
             gs_su, a, a1, b, c, work1, work2, faa_di_bruno_ws_1,
-            faa_di_bruno_ws_2, luws, gs_ws)
+            faa_di_bruno_ws_2, luws, gs_ws, ws3)
     end
 end
 
@@ -664,9 +666,15 @@ end
     function k_order_solution!(g,f,moments,order,ws)
 solves (f^1_0 + f^1_+ gx)X + f^1_+ X (gx ⊗ ... ⊗ gx) = D
 
-
+Computes `g[order]` given `g[1:order-1]`, for `order` 2 or 3 (order 3: see
+`k_order_solution_3!`; the workspace must then be built with `order >= 3`).
 """
 function k_order_solution!(g,f,moments,order,ws)
+    if order == 3
+        return k_order_solution_3!(g, f, moments, ws)
+    elseif order > 3 || order < 2
+        throw(ArgumentError("k_order_solution!: order = $order is not implemented (orders 2 and 3 only)"))
+    end
     nstate = ws.nstate
     nshock = ws.nshock
     gg = ws.gg
