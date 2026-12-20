@@ -132,20 +132,22 @@ end
     @test maximum(abs, G3 - permutedims(G3, (1, 3, 2, 4))) < 1e-12
     @test maximum(abs, G3 - permutedims(G3, (1, 4, 3, 2))) < 1e-12
     L = cholesky(Σ).L
+    # symmetric distribution: ±sqrt(nu) L[:, k], each with probability 1/(2nu)
     pts = [sg*sqrt(nu)*L[:, k] for k in 1:nu for sg in (1.0, -1.0)]
-    function residual(x, G)
+    wts = fill(1/length(pts), length(pts))
+    function residual(x, G, pts, wts)
         g(x) = ys + G[1]*x + G[2]*kron(x, x)/2 + G[3]*kron(x, kron(x, x))/6
         y0 = g(x)
         st = y0[state_index] - ys[state_index]
         r = zero(y0)
-        for p in pts
+        for (p, wt) in zip(pts, wts)
             yp = g([st; x[N]*p; x[N]])
-            r += fc([ys[state_index] + x[1:ns]; y0[cur_index]; yp[fwrd_index]; x[ns .+ (1:nu)]])
+            r += wt*fc([ys[state_index] + x[1:ns]; y0[cur_index]; yp[fwrd_index]; x[ns .+ (1:nu)]])
         end
-        return r/length(pts)
+        return r
     end
-    function residual_derivatives(G)
-        R(x) = residual(x, G)
+    function residual_derivatives(G, p = pts, w = wts)
+        R(x) = residual(x, G, p, w)
         R1(x) = ForwardDiff.jacobian(R, x)
         R2(x) = ForwardDiff.jacobian(z -> vec(R1(z)), x)
         R3(x) = ForwardDiff.jacobian(z -> vec(R2(z)), x)
@@ -164,12 +166,51 @@ end
     @test maximum(abs, G[3][:, [c3(ns + j, N, N) for j in 1:nu]]) > 1e-3
     @test iszero(G[3][:, [c3(a, b, N) for a in 1:ns + nu for b in 1:ns + nu]])
     @test iszero(G[3][:, c3(N, N, N)])
-    # nonzero third moments enter g_σσσ only
+    # skewed shocks: ε = L η, η_1 and η_2 independent with two values, mean 0, variance 1, third
+    # moment (1 - 2q)/sqrt(q(1 - q)); E ε = 0, E εε' = Σ, E ε⊗ε⊗ε = M3
+    qs = (0.2, 0.35)
+    ptsk = Vector{Vector{Float64}}()
+    wtsk = Float64[]
+    for i1 in 1:2, i2 in 1:2
+        η = [i == 1 ? sqrt((1 - q)/q) : -sqrt(q/(1 - q)) for (q, i) in zip(qs, (i1, i2))]
+        push!(ptsk, L*η)
+        push!(wtsk, prod(i == 1 ? q : 1 - q for (q, i) in zip(qs, (i1, i2))))
+    end
+    @test sum(wtsk) ≈ 1
+    @test maximum(abs, sum(w*p for (p, w) in zip(ptsk, wtsk))) < 1e-15
+    @test maximum(abs, sum(w*p*p' for (p, w) in zip(ptsk, wtsk)) - Σ) < 1e-15
     M3 = zeros(nu^3)
-    M3[1] = 1e-6
+    for (p, w) in zip(ptsk, wtsk), i in 1:nu, j in 1:nu, k in 1:nu
+        M3[((i - 1)*nu + j - 1)*nu + k] += w*p[i]*p[j]*p[k]
+    end
     Gm = [G[1], G[2], zeros(n, N^3)]
     k_order_solution!(Gm, F, [zeros(1), vec(Σ), M3], 3, ws)
-    @test maximum(abs, Gm[3][:, c3(N, N, N)]) > 0
+    rk1, rk2, rk3 = residual_derivatives(Gm, ptsk, wtsk)
+    @test max(rk1, rk2) < 1e-12
+    @test rk3 < 1e-11
+    # the third moments matter: the solution for symmetric shocks fails the conditions
+    @test residual_derivatives(G, ptsk, wtsk)[3] > 1e-8
+    # and they enter g_σσσ only
+    @test abs(Gm[3][1, c3(N, N, N)]) > 0
     Gm[3][:, c3(N, N, N)] .= 0.0
     @test Gm[3] ≈ G[3] atol = 1e-14
+end
+
+@testset "generalized Sylvester equations with complex eigenvalues (orders 1 to 3)" begin
+    # a X + b X (c ⊗ ... ⊗ c) = d, c with a complex pair of eigenvalues (as g*_y can have)
+    n, m = 4, 3
+    a = [sin(3i + 7j) for i in 1:n, j in 1:n] + 3I
+    b = [cos(2i + 5j) for i in 1:n, j in 1:n]/2
+    r, θ = 0.8, 0.7
+    P = [1.0 0.2 0.1; 0.3 1.0 -0.2; 0.1 0.4 1.0]
+    c = P*[r*cos(θ) -r*sin(θ) 0.0; r*sin(θ) r*cos(θ) 0.0; 0.0 0.0 0.5]/P
+    @test count(λ -> abs(imag(λ)) > 0.1, eigvals(c)) == 2
+    for order in 1:3
+        d = [sin(i*j/7 + order) for i in 1:n, j in 1:m^order]
+        x = copy(d)
+        gsws = KOrderPerturbations.GeneralizedSylvesterWs(n, n, m, order)
+        KOrderPerturbations.generalized_sylvester_solver!(a, b, c, x, order, gsws)
+        kc = order == 1 ? c : order == 2 ? kron(c, c) : kron(c, kron(c, c))
+        @test maximum(abs, a*x + b*x*kc - d) < 1e-12
+    end
 end

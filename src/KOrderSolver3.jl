@@ -193,12 +193,18 @@ g[3] (`ws.ws3.d`).
 """
 function make_d3!(ws, g, f)
     w = ws.ws3
-    ns, nu, nvar = ws.nstate, ws.nshock, ws.nvar
-    ncur, nfwrd = ws.ncur, ws.nfwrd
+    # concrete types (some fields of KOrderWs are abstractly typed)
+    ns::Int = ws.nstate
+    nu::Int = ws.nshock
+    nvar::Int = ws.nvar
+    ncur::Int = ws.ncur
+    nfwrd::Int = ws.nfwrd
     N = ns + nu + 1
     N2 = N + nu
     gg1, gg2, h1, h2 = w.gg1, w.gg2, w.h1, w.h2
-    state_index, cur_index, fwrd_index = ws.state_index, ws.cur_index, ws.fwrd_index
+    state_index::Vector{Int} = ws.state_index
+    cur_index::Vector{Int} = ws.cur_index
+    fwrd_index::Vector{Int} = ws.fwrd_index
     # gg(z) = [g*(x); ũ; σ]
     fill!(gg1, 0.0)
     fill!(gg2, 0.0)
@@ -282,11 +288,16 @@ Shocks are assumed to have zero mean. See the comment at the top of this file fo
 """
 function k_order_solution_3!(g, f, moments, ws)
     w = ws.ws3
-    ns, nu, nvar, nfwrd = ws.nstate, ws.nshock, ws.nvar, ws.nfwrd
+    # concrete types (some fields of KOrderWs are abstractly typed)
+    ns::Int = ws.nstate
+    nu::Int = ws.nshock
+    nvar::Int = ws.nvar
+    nfwrd::Int = ws.nfwrd
     N = ns + nu + 1
     N2 = N + nu
     nsu = ns + nu
-    state_index, fwrd_index = ws.state_index, ws.fwrd_index
+    state_index::Vector{Int} = ws.state_index
+    fwrd_index::Vector{Int} = ws.fwrd_index
     size(w.d) == (nvar, N2^3) ||
         throw(ArgumentError("k_order_solution!: order = 3 needs a KOrderWs built with order >= 3"))
     g3 = g[3]
