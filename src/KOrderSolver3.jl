@@ -169,8 +169,8 @@ function a_mul_kron3!(c::AbstractMatrix{Float64}, a::AbstractMatrix{Float64},
     return c
 end
 
-# x .+= y[:, col(b, a, c)] + y[:, col(c, a, b)] for every column col(a, b, c): with y = f_2 (h1 ⊗ h2),
-# the terms of Faà di Bruno's formula at order 3 that contain h2
+# x[:, col(a, b, c)] .+= y[:, col(a, b, c)] + y[:, col(b, a, c)] + y[:, col(c, a, b)] for every (a, b, c):
+# with y = f_2 (h1 ⊗ h2) (f_2 symmetric), the terms of Faà di Bruno's formula at order 3 that contain h2
 function add_permuted_23!(x::AbstractMatrix{Float64}, y::AbstractMatrix{Float64}, M::Int)
     m = size(x, 1)
     @inbounds for a in 1:M, b in 1:M, c in 1:M
