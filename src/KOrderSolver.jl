@@ -50,6 +50,11 @@ mutable struct KOrderWs
     ws3::KOrder3Ws
     function KOrderWs(nvar,nfwrd,nstate,ncur,nshock,fwrd_index,state_index,
                       cur_index,state_range,order)
+        ws3 = KOrder3Ws(nvar, nfwrd, nstate, ncur, nshock, order)
+        # the arrays below serve the second-order solution only (order 3 has its own workspace, ws3):
+        # sized for order 2 (sized for order 3 they would reach nvar*nhrow^3 and nvar^4 entries:
+        # tens of GB for Andreasen (2012) of DSGE_mod)
+        order = min(order, 2)
         ngcol = nstate + 2*nshock + 1
         nhcol = ngcol
         nhrow = nfwrd+nvar+nstate+nshock
@@ -79,7 +84,6 @@ mutable struct KOrderWs
         work1 = zeros(nvar*ngcol^order)
         work2 = similar(work1)
         gs_ws = GeneralizedSylvesterWs(nvar,nvar,nstate,order)
-        ws3 = KOrder3Ws(nvar, nfwrd, nstate, ncur, nshock, order)
         new(nvar, nfwrd, nstate, ncur, nshock, ngcol, nhcol, nhrow,
             nng, nnh, gci, hci, fwrd_index, state_index, cur_index,f_index,
             state_range, gfwrd, compact_f, gg, hh, rhs, rhs1, my, zy, dy, gykf,
