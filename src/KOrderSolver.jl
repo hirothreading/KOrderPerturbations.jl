@@ -626,7 +626,9 @@ function make_gsk!(g::Vector{<:AbstractArray},
     vrhs = view(rhs1,:,1:nshock2)
     gpu = zeros(nfwrd, nshock)
     gpu .= view(g[1], fwrd_index, nstate .+ (1:nshock))
-    a_mul_kron_b!(vrhs, f_ypyp, gpu, 2, work1, work2)
+    # (KroneckerTools.a_mul_kron_b! with work1 overflowed it when nvar*nfwrd^2 > length(work1),
+    # i.e. with many forward-looking variables: Andreasen (2012) of DSGE_mod, nfwrd = 82)
+    a_mul_kron2!(vrhs, f_ypyp, gpu, gpu, Vector{Float64}(undef, nvar*nfwrd*nshock))
     
     # g_uu for forward-looking variables
         vg = view(work2,1:(nfwrd*nshock2))
