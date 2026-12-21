@@ -34,6 +34,7 @@ using KroneckerTools
 using FastLapackInterface
 using LinearAlgebra
 using GeneralizedSylvesterSolver: GeneralizedSylvesterWs, generalized_sylvester_solver!
+using SparseArrays
 
 """
     KOrder3Ws
@@ -74,8 +75,10 @@ struct KOrder3Ws
     w6::Vector{Float64}       # nfwrd
     acopy::Matrix{Float64}    # nvar × nvar
     a1::Matrix{Float64}       # nvar × nvar
-    work1::Vector{Float64}    # Kronecker products
+    work1::Vector{Float64}    # Kronecker products (grown on demand for a dense f[3])
     work2::Vector{Float64}
+    dt::Matrix{Float64}       # N2^3 × nvar, f_3 (h1 ⊗ h1 ⊗ h1) transposed, for a sparse f[3]
+    kv::Vector{Float64}       # N2^3
     luws::LUWs
     luws1::LUWs
     gs_ws1::GeneralizedSylvesterWs
@@ -93,9 +96,9 @@ function KOrder3Ws(nvar::Int, nfwrd::Int, nstate::Int, ncur::Int, nshock::Int, o
     N2 = N + nu
     nf = ns + ncur + nfwrd + nu
     nsu = ns + nu
-    # largest intermediate result of a_mul_kron3! / a_mul_kron2! calls below
-    nwork = max(nvar*nf^2*N2, nvar*nf*N2^2, nfwrd*N^2*N2, nfwrd*N*N2^2, nfwrd*ns^2*nsu,
-                nfwrd*ns*nsu^2, nfwrd*ns*nsu, 1)
+    # largest intermediate result of the a_mul_kron3! / a_mul_kron2! calls, but the product of a dense
+    # f[3] (nvar*nf^2*N2, which can be very large: f3_mul_kron3! grows the work vectors when needed)
+    nwork = max(nvar*nf*N2, nfwrd*N^2*N2, nfwrd*N*N2^2, nfwrd*ns^2*nsu, nfwrd*ns*nsu^2, nfwrd*ns*nsu, 1)
     KOrder3Ws(zeros(N, N2), zeros(N, N2^2), zeros(nf, N2), zeros(nf, N2^2), zeros(nfwrd, N2^3), zeros(nfwrd, N2^3),
               zeros(nfwrd, N), zeros(nfwrd, N^2), zeros(nfwrd, N2^2),
               zeros(nvar, N2^3), zeros(nvar, N2^3), zeros(nvar, nfwrd),
@@ -106,7 +109,7 @@ function KOrder3Ws(nvar::Int, nfwrd::Int, nstate::Int, ncur::Int, nshock::Int, o
               zeros(nvar, ns), zeros(nvar, nu), zeros(nfwrd, nu),
               zeros(nvar), zeros(nfwrd),
               zeros(nvar, nvar), zeros(nvar, nvar),
-              zeros(nwork), zeros(nwork),
+              zeros(nwork), zeros(nwork), zeros(N2^3, nvar), zeros(N2^3),
               LUWs(max(nvar, 1)), LUWs(max(nvar, 1)),
               GeneralizedSylvesterWs(nvar, nvar, ns, 1),
               GeneralizedSylvesterWs(nvar, nvar, ns, 2),
@@ -186,6 +189,67 @@ function add_permuted_23!(x::AbstractMatrix{Float64}, y::AbstractMatrix{Float64}
 end
 
 """
+    f3_mul_kron3!(d, f3, h1, w)
+
+d = f3 (h1 ⊗ h1 ⊗ h1), f3 the third derivatives of the model (nvar × nf^3, unfolded, column
+((i1 - 1) nf + i2 - 1) nf + i3), dense or sparse. Dense: successive matrix products (the work vectors
+grow to nvar*nf^2*N2 if needed). Sparse (`SparseMatrixCSC`): for each nonzero column, the Kronecker
+product of the three rows of h1, added to the rows of its nonzeros; memory and time proportional to
+the number of nonzeros times N2^3 instead of nvar*nf^3.
+"""
+function f3_mul_kron3!(d::AbstractMatrix{Float64}, f3::AbstractMatrix{Float64}, h1::Matrix{Float64}, w)
+    nvar = size(d, 1)
+    nf, N2 = size(h1)
+    need = max(nvar*nf^2*N2, nvar*nf*N2^2)
+    length(w.work1) < need && resize!(w.work1, need)
+    length(w.work2) < need && resize!(w.work2, need)
+    return a_mul_kron3!(d, f3, h1, h1, h1, w.work1, w.work2)
+end
+
+function f3_mul_kron3!(d::AbstractMatrix{Float64}, f3::SparseMatrixCSC{Float64}, h1::Matrix{Float64}, w)
+    nf, N2 = size(h1)
+    M = N2^3
+    dt = w.dt
+    kv = w.kv
+    size(dt) == (M, size(d, 1)) || throw(DimensionMismatch("workspace dt is $(size(dt)), expected ($M, $(size(d, 1)))"))
+    size(f3) == (size(d, 1), nf^3) || throw(DimensionMismatch("f[3] is $(size(f3)), expected ($(size(d, 1)), $(nf^3))"))
+    fill!(dt, 0.0)
+    nzrow = [any(!iszero, view(h1, i, :)) for i in 1:nf]
+    rows = rowvals(f3)
+    vals = nonzeros(f3)
+    @inbounds for j in 1:size(f3, 2)
+        r = nzrange(f3, j)
+        isempty(r) && continue
+        jj = j - 1
+        i3 = jj % nf + 1
+        jj ÷= nf
+        i2 = jj % nf + 1
+        i1 = jj ÷ nf + 1
+        (nzrow[i1] && nzrow[i2] && nzrow[i3]) || continue
+        k = 0
+        for a in 1:N2
+            x1 = h1[i1, a]
+            for b in 1:N2
+                x12 = x1*h1[i2, b]
+                for c in 1:N2
+                    k += 1
+                    kv[k] = x12*h1[i3, c]
+                end
+            end
+        end
+        for q in r
+            eq = rows[q]
+            v = vals[q]
+            @simd for k in 1:M
+                dt[k, eq] += v*kv[k]
+            end
+        end
+    end
+    transpose!(d, dt)
+    return d
+end
+
+"""
     make_d3!(ws, g, f)
 
 Third derivatives of f(h(z)) with respect to z = [y*; u; σ; ũ], all terms but the ones that contain
@@ -259,7 +323,7 @@ function make_d3!(ws, g, f)
     @inbounds for j in 1:nfwrd, i in 1:nvar
         w.fp[i, j] = f[1][i, rfwrd + j]
     end
-    a_mul_kron3!(d, f[3], h1, h1, h1, w.work1, w.work2)
+    f3_mul_kron3!(d, f[3], h1, w)
     mul!(d, w.fp, w.h3f, 1.0, 1.0)
     a_mul_kron2!(w.p, f[2], h1, h2, w.work1)
     add_permuted_23!(d, w.p, N2)
@@ -310,9 +374,11 @@ function k_order_solution_3!(g, f, moments, ws)
         throw(DimensionMismatch("moments[3] has $(length(M3)) elements, expected $(nu^3)"))
     a, b = ws.a, ws.b
     fill!(a, 0.0)
-    make_a!(a, f, g, ws.ncur, ws.cur_index, nvar, ns, nfwrd, fwrd_index, state_index)
+    # make_a! and make_b! take a Vector{Matrix{Float64}} and read f[1] only (f[3] may be sparse)
+    f1 = Matrix{Float64}[f[1]]
+    make_a!(a, f1, g, ws.ncur, ws.cur_index, nvar, ns, nfwrd, fwrd_index, state_index)
     fill!(b, 0.0)
-    make_b!(b, f, ws)
+    make_b!(b, f1, ws)
     copyto!(w.acopy, a)
     lua = LU(factorize!(w.luws, w.acopy)...)
     gy, gsu = w.gy, w.gsu

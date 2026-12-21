@@ -12,6 +12,7 @@
 using ForwardDiff
 using KOrderPerturbations
 using LinearAlgebra
+using SparseArrays
 using Test
 
 # compact derivatives of f at w0 up to order 3, unfolded (column (i1 - 1)*nf + i2, ...)
@@ -127,6 +128,11 @@ end
     moments = [zeros(1), vec(Σ)]
     k_order_solution!(G, F, moments, 2, ws)
     k_order_solution!(G, F, moments, 3, ws)
+    # the same with the third derivatives of the model in a sparse matrix
+    Gs = [G[1], G[2], zeros(n, N^3)]
+    k_order_solution!(Gs, Any[F[1], F[2], sparse(F[3])], moments, 3, ws)
+    # (different summation order: equal up to rounding, relative to the size of g[3], max 15 here)
+    @test maximum(abs, Gs[3] - G[3]) < 1e-13*maximum(abs, G[3])
     # G[3] is symmetric
     G3 = reshape(G[3], n, N, N, N)
     @test maximum(abs, G3 - permutedims(G3, (1, 3, 2, 4))) < 1e-12
