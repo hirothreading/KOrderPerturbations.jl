@@ -40,6 +40,10 @@ using KOrderPerturbations.FaaDiBruno
         include("FaaDiBruno-ForwardDiff.jl")
     end
 
+    @testset "korder_first_order (first order of Dynare's k-order solver)" begin
+        include("test_first_order.jl")
+    end
+
     @testset "k_order_solution! at orders 2 and 3" begin
         include("test_order3.jl")
     end
